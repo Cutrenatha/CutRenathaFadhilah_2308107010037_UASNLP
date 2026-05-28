@@ -1,0 +1,113 @@
+=======================================================
+LAPORAN ANALISIS PIPELINE S2S — CODE-SWITCHING ID-EN-AR
+Tanggal : 28-05-2026 17:18
+=======================================================
+
+RINGKASAN
+  Total audio unik : 571
+  Berhasil         : 571 (100.0%)
+  Gagal            : 0 (0.0%)
+  Entry JSON total : 583 (+12 duplikat akibat retry)
+  Ket: Audio yang sempat gagal dijalankan ulang tanpa
+       menghapus entry sebelumnya, sehingga total entry
+       JSON (583) lebih besar dari jumlah audio asli (571).
+
+PIPELINE
+  STT : Whisper ggml-large-v3-turbo | beam-size=1 | 6 threads
+  LLM : Gemma 4 (gemma-4-26b-a4b-it) | fallback: Gemini 2.5 Flash
+  TTS : Coqui TTS Indonesian-VITS | speaker: wibowo
+
+LATENCY (rata-rata per audio)
+  Total : 115.51s
+  STT   : 49.89s
+  LLM   : 45.46s
+  TTS   : 20.07s
+
+EVALUASI STT — WER & CER
+  Sampel       : 10 audio (audio milik penulis)
+  Rata-rata WER: 0.13
+  Rata-rata CER: 0.03
+  Ket: WER 0=sempurna, <0.3=baik, >0.5=perlu perbaikan
+
+  Detail WER/CER:
+  -----------------------------------------------------
+  File : 2337_audio01.wav
+  WER  : 0.0  |  CER : 0.0  |  [baik]
+  Ref  : Aku mau book flight ke Jeddah minggu depan, bisa bantu sched
+  STT  : Aku mau book flight ke Jeddah minggu depan, bisa bantu sched
+  -----------------------------------------------------
+  File : 2337_audio02.wav
+  WER  : 0.1111  |  CER : 0.0179  |  [baik]
+  Ref  : Aku butuh travel umrah simple tapi include Madinah visit
+  STT  : Aku butuh travel umroh simple tapi include Madinah visit.
+  -----------------------------------------------------
+  File : 2337_audio03.wav
+  WER  : 0.0  |  CER : 0.0  |  [baik]
+  Ref  : Can you help aku arrange transport dari Jeddah ke Madinah to
+  STT  : Can you help aku arrange transport dari Jeddah ke Madinah to
+  -----------------------------------------------------
+  File : 2337_audio04.wav
+  WER  : 0.0  |  CER : 0.0  |  [baik]
+  Ref  : Explain step by step cara apply visa Saudi dengan benar
+  STT  : Explain step by step cara apply visa Saudi dengan benar.
+  -----------------------------------------------------
+  File : 2337_audio05.wav
+  WER  : 0.6111  |  CER : 0.1441  |  [buruk]
+  Ref  : Ya akhi, uridu book flight ila Jeddah al-usbu'al qadim. Hal 
+  STT  : Ya'akhi, Uridu, Bukflaik, Ilhajadda, Al-Usbu, Al-Qadim, Hal 
+  -----------------------------------------------------
+  File : 2337_audio06.wav
+  WER  : 0.375  |  CER : 0.0755  |  [cukup]
+  Ref  : Urīdu arrange transport min Jeddah ilā Madinah ghadan
+  STT  : Uridu Arrange Transport Min Jeddah Ila Madinah Wadan
+  -----------------------------------------------------
+  File : 2337_audio07.wav
+  WER  : 0.0  |  CER : 0.0  |  [baik]
+  Ref  : Book flight ke Jeddah lalu lanjut ke Madinah, schedule terba
+  STT  : Book flight ke Jeddah lalu lanjut ke Madinah, schedule terba
+  -----------------------------------------------------
+  File : 2337_audio13.wav
+  WER  : 0.0  |  CER : 0.0  |  [baik]
+  Ref  : Jelaskan step by step cara booking flight ke Jeddah secara o
+  STT  : Jelaskan step by step cara booking flight ke Jeddah secara o
+  -----------------------------------------------------
+  File : 2337_audio14.wav
+  WER  : 0.1111  |  CER : 0.0179  |  [baik]
+  Ref  : How to prepare dokumen umrah dari Indonesia dengan benar
+  STT  : How to prepare dokumen umroh dari Indonesia dengan benar.
+  -----------------------------------------------------
+  File : 2337_audio18.wav
+  WER  : 0.1111  |  CER : 0.0167  |  [baik]
+  Ref  : I feel overwhelmed dengan persiapan umrah, ada tips sederhan
+  STT  : I feel overwhelmed dengan persiapan umroh. Ada tips sederhan
+  -----------------------------------------------------
+
+EVALUASI TTS — NATURALNESS (subjektif)
+  Bahasa Indonesia murni : 3-4/5 (cukup natural)
+  Kata asing EN/AR       : 1-2/5 (kurang natural)
+  Solusi: konversi fonem custom di tts.py
+
+AUDIO GAGAL (0)
+
+KENDALA & HIPOTESIS
+  1. STT: Whisper kesulitan transkripsi campuran ID-EN-AR.
+     Contoh: "book flight"→"bukflaik", "schedule"→"skejul"
+     Hipotesis: model kurang optimal untuk 3 bahasa simultan.
+
+  2. LLM: Gemma 4 kadang lambat dan expose chain-of-thought.
+     Solusi: filter output + fallback ke Gemini 2.5 Flash.
+
+  3. TTS: Vocabulary terbatas untuk fonem EN/AR.
+     Solusi: konversi fonem custom sebelum sintesis.
+
+  4. Retry: 12 entry duplikat di JSON akibat jaringan tidak
+     stabil (mati lampu) dan LLM timeout. Audio dijalankan
+     ulang tanpa menghapus entry gagal sebelumnya.
+
+KESIMPULAN
+  Pipeline S2S end-to-end berhasil memproses 571 dari 571 audio.
+  STT paling menantang untuk input multibahasa.
+  LLM mampu memahami konteks meski transkripsi tidak sempurna.
+  Latency rata-rata 115.51s/audio pada environment CPU-only.
+
+=======================================================

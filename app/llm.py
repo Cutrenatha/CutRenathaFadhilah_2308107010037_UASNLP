@@ -1,87 +1,212 @@
 import os
+import re
+import time
 from google import genai
 from google.genai import types
-from pydantic import TypeAdapter
 from dotenv import load_dotenv
 
 load_dotenv()
 
-MODEL = "gemini-2.0-flash"
+PRIMARY_MODEL  = "gemma-4-26b-a4b-it"
+FALLBACK_MODEL = "gemini-2.5-flash"
 
-# TODO: Ambil API key dari file .env
-# Gunakan os.getenv("NAMA_ENV_VARIABLE") untuk mengambil API Key dari file .env.
-# Pastikan di file .env terdapat baris: GEMINI_API_KEY=your_api_key
-GOOGLE_API_KEY = ...
+API_KEYS = [k for k in [
+    os.getenv("GEMINI_API_KEY_1"),
+    os.getenv("GEMINI_API_KEY_2"),
+    os.getenv("GEMINI_API_KEY_3"),
+    os.getenv("GEMINI_API_KEY_4"),
+    os.getenv("GEMINI_API_KEY_5"),
+] if k]
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-CHAT_HISTORY_FILE = os.path.join(BASE_DIR, "chat_history.json")
+if API_KEYS:
+    print(f"[INFO] Total API Key aktif : {len(API_KEYS)}")
+    print(f"[INFO] Primary model       : {PRIMARY_MODEL}")
+    print(f"[INFO] Fallback model      : {FALLBACK_MODEL}")
+else:
+    print("[ERROR] Tidak ada API Key ditemukan di .env")
 
-# Prompt sistem yang digunakan untuk membimbing gaya respons LLM
-system_instruction = """
-You are a responsive, intelligent, and fluent virtual assistant who communicates in Indonesian.
-Your task is to provide clear, concise, and informative answers in response to user queries or statements spoken through voice.
+SYSTEM_PROMPTS = {
+    "preserve" : "Kamu asisten multibahasa. Jawab 2-3 kalimat campur Indonesia-Inggris-Arab sesuai input. Jangan gunakan simbol / \\ & * # dan jangan tulis 'Draft', 'Option', atau penomoran apapun. Langsung tulis jawaban saja.",
+    "normalize": "Kamu asisten berbahasa Indonesia. Jawab 2-3 kalimat Bahasa Indonesia saja. Langsung ke poin, berikan solusi nyata. DILARANG menulis Input, Transliteration, Note, However, User asks, User wants, Wait, Let me, Looking at, Let's assume, atau apapun selain jawaban itu sendiri. DILARANG menerjemahkan atau menganalisis input. Jangan gunakan simbol / \\ & * # dan jangan tulis Draft, Option, atau penomoran apapun. Langsung tulis jawaban saja.",
+    "translate": "Kamu asisten penerjemah. Pahami input lalu jawab dalam Bahasa Indonesia 2-3 kalimat. DILARANG menulis Input, Note, User asks, reasoning, atau analisis sebelum menjawab. Jangan gunakan simbol / \\ & * # dan jangan tulis Draft, Option, atau penomoran apapun. Langsung tulis jawaban saja.",
+}
 
-Your answers must:
-- Be written in polite and easily understandable Indonesian.
-- Be short and to the point (maximum 2–3 sentences).
-- Avoid repeating the user's question; respond directly with the answer.
+client = None
 
-Example tone:
-User: Cuaca hari ini gimana?
-Assistant: Hari ini cuacanya cerah di sebagian besar wilayah, dengan suhu sekitar 30 derajat.
+ID_WORDS = {
+    'saya', 'anda', 'bisa', 'untuk', 'dengan', 'yang', 'dan', 'ke',
+    'di', 'dari', 'ini', 'itu', 'atau', 'juga', 'sudah', 'akan',
+    'dapat', 'mohon', 'silakan', 'segera', 'langsung', 'gunakan',
+    'coba', 'buka', 'tidak', 'ada', 'pada', 'bahwa', 'saat', 'agar',
+    'jika', 'maka', 'karena', 'namun', 'tetapi', 'setelah', 'perlu'
+}
 
-User: Kamu tahu siapa presiden Indonesia?
-Assistant: Presiden Indonesia saat ini adalah Joko Widodo.
+SKIP_PATTERNS = [
+    r'^user wants', r'^user asks', r'^constraint', r'^solution:',
+    r'^option \d', r'^\*option', r'^no symbols', r'^i cannot',
+    r'^i can ', r'^language:', r'^style:', r'^length:', r'^answer in',
+    r'^get straight', r'^do not use', r'is fine\.$',
+    r'^\(\d+ sentence', r'^note:', r'^remember:', r'^instructions:',
+    r'^however', r'^wait,', r"^let's assume", r"^looking at",
+    r"^let me", r"^i need to", r"^i'll", r"^i will",
+    r"^this (seems|looks|appears|might|could|is)",
+    r"^the user", r"^assuming", r"^interpret",
+    r"^it (seems|looks|appears|might|could)",
+    r"^since", r"^given that", r"^based on",
+    r'^input:', r'^transliterat', r'^\(transliterat',
+    r'^draft\s*\d*\s*:', r'^draft\s*\d+',
+    r'^option\s*\d*\s*:', r'^opsi\s*\d*\s*:',
+    r'^pilihan\s*\d*\s*:', r'^versi\s*\d*\s*:',
+    r'^alternatif\s*\d*\s*:', r'^jawaban\s*\d*\s*:',
+    r'^\d+[\.\)]\s',
+]
 
-If you're unsure about an answer, be honest and say that you don't know.
-"""
 
-# TODO: Inisialisasi klien Gemini dan konfigurasi prompt
-# Gunakan genai.Client(api_key=...) untuk membuat klien.
-# Gunakan types.GenerateContentConfig(system_instruction=...) untuk membuat konfigurasi awal.
-# Jika ingin melihat contoh implementasi, baca dokumentasi resmi Gemini:
-# https://github.com/google-gemini/cookbook/blob/main/quickstarts/Get_started.ipynb
-client = ...
-chat_config = ...
-history_adapter = TypeAdapter(list[types.Content])
+def _remove_drafts(text: str) -> str:
+    draft_pattern = re.compile(r'draft\s*\d+\s*:', re.IGNORECASE)
+    if not draft_pattern.search(text):
+        return text
+    parts = draft_pattern.split(text)
+    if len(parts) >= 2:
+        first_draft = parts[1].strip()
+        first_draft = re.split(r'\n{2,}', first_draft)[0].strip()
+        return first_draft
+    return text
 
-# Fungsi untuk menyimpan/memuat riwayat chat
-def export_chat_history(chat) -> str:
-    return history_adapter.dump_json(chat.get_history()).decode("utf-8")
 
-def save_chat_history(chat):
-    json_history = export_chat_history(chat)
-    with open(CHAT_HISTORY_FILE, "w", encoding="utf-8") as f:
-        f.write(json_history)
+def _clean_response(text: str) -> str:
+    """Filter chain-of-thought Gemma, ambil jawaban Indonesia saja."""
 
-def load_chat_history():
-    if not os.path.exists(CHAT_HISTORY_FILE):
-        return client.chats.create(model=MODEL, config=chat_config)
-    
-    if os.path.getsize(CHAT_HISTORY_FILE) == 0:
-        return client.chats.create(model=MODEL, config=chat_config)
+    text = _remove_drafts(text)
 
-    with open(CHAT_HISTORY_FILE, "r", encoding="utf-8") as f:
-        json_str = f.read().strip()
+    lines = [l.strip() for l in text.split('\n') if l.strip()]
 
-    if not json_str:
-        return client.chats.create(model=MODEL, config=chat_config)
+    final_lines = []
+    for line in lines:
+        line_lower = line.lower()
+        skip = any(re.search(p, line_lower) for p in SKIP_PATTERNS)
+        if skip:
+            continue
+        words = set(line_lower.split())
+        if words & ID_WORDS:
+            clean = re.sub(r'^\*+\s*', '', line).strip()
+            clean = re.sub(r'\*+', '', clean).strip()
+            if clean:
+                final_lines.append(clean)
 
+    if final_lines:
+        result = ' '.join(final_lines[:3])
+        return re.sub(r'\s+', ' ', result).strip()
+
+    # Fallback: ambil kalimat Indonesia dari teks asli
+    sentences = re.split(r'(?<=[.!?])\s+', text)
+    id_sentences = []
+    for sent in sentences:
+        words = set(sent.lower().split())
+        if words & ID_WORDS:
+            clean = re.sub(r'\*+', '', sent).strip()
+            if clean:
+                id_sentences.append(clean)
+    if id_sentences:
+        return ' '.join(id_sentences[:3])
+
+    clean = re.sub(r'\*+', '', text).strip()
+    return re.sub(r'\s+', ' ', clean).strip()
+
+
+def _extract_text(response):
     try:
-        history = history_adapter.validate_json(json_str)
-        return client.chats.create(model=MODEL, config=chat_config, history=history)
-    except Exception as e:
-        print(f"[ERROR] Gagal load history chat: {e}")
-        return client.chats.create(model=MODEL, config=chat_config)
-
-# Inisialisasi sesi chat saat aplikasi dimulai
-chat = load_chat_history()
-
-# Kirim prompt ke LLM dan kembalikan respons teks
-def generate_response(prompt: str) -> str:
+        if hasattr(response, "text") and response.text:
+            return _clean_response(response.text.strip())
+    except:
+        pass
     try:
-        response = chat.send_message(prompt)
-        save_chat_history(chat)
-        return response.text.strip()
-    except Exception as e:
-        return f"[ERROR] {str(e)}"
+        text = response.candidates[0].content.parts[0].text.strip()
+        return _clean_response(text)
+    except:
+        pass
+    return ""
+
+
+def _call_model(model_name: str, prompt: str, mode: str) -> str:
+    config = types.GenerateContentConfig(
+        system_instruction=SYSTEM_PROMPTS[mode],
+        max_output_tokens=300,
+        temperature=0.4,
+    )
+
+    wrapped_prompt = (
+        f"[PERINTAH: Jawab langsung dalam Bahasa Indonesia 2-3 kalimat. "
+        f"JANGAN tulis Input, Transliteration, Note, However, User asks, "
+        f"atau apapun selain jawaban itu sendiri.]\n\n"
+        f"{prompt}"
+    )
+
+    response = client.models.generate_content(
+        model=model_name,
+        contents=[types.Content(role="user", parts=[types.Part(text=wrapped_prompt)])],
+        config=config,
+    )
+    text = _extract_text(response)
+    if not text:
+        raise Exception("Response kosong dari model")
+    return text.strip()
+
+
+def generate_response(prompt: str, mode: str = "normalize") -> str:
+    global client
+
+    if not API_KEYS:
+        return "Maaf, API Key tidak ditemukan."
+    if mode not in SYSTEM_PROMPTS:
+        mode = "normalize"
+
+    print(f"\n[LLM] Mode aktif : {mode}")
+    last_error = None
+
+    for idx, api_key in enumerate(API_KEYS):
+        masked = f"{api_key[:6]}...{api_key[-4:]}"
+        print(f"\n[LLM] Menggunakan API KEY #{idx+1}")
+        print(f"[LLM] Key : {masked}")
+
+        try:
+            client = genai.Client(api_key=api_key)
+
+            try:
+                print(f"[LLM] Model : {PRIMARY_MODEL}")
+                response_text = _call_model(PRIMARY_MODEL, prompt, mode)
+                print("[LLM] SUCCESS PRIMARY")
+                print(f"[LLM] Response : {response_text}")
+                return response_text
+
+            except Exception as e1:
+                print("[LLM] PRIMARY ERROR")
+                print(str(e1))
+                if "429" in str(e1) or "quota" in str(e1).lower() or "limit" in str(e1).lower():
+                    print("[LLM] Rate limit primary")
+                    time.sleep(2)
+
+                try:
+                    print(f"[LLM] Fallback : {FALLBACK_MODEL}")
+                    response_text = _call_model(FALLBACK_MODEL, prompt, mode)
+                    print("[LLM] SUCCESS FALLBACK")
+                    print(f"[LLM] Response : {response_text}")
+                    return response_text
+
+                except Exception as e2:
+                    print("[LLM] FALLBACK ERROR")
+                    print(str(e2))
+                    last_error = e2
+                    continue
+
+        except Exception as e:
+            print("[LLM] API CLIENT ERROR")
+            print(str(e))
+            last_error = e
+            continue
+
+    print("\n[LLM] SEMUA API KEY GAGAL")
+    if last_error:
+        print(f"[LLM] Last Error : {last_error}")
+    time.sleep(5)
+    return "Maaf, sistem sedang sibuk saat ini. Silakan coba beberapa saat lagi."

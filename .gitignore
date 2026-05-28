@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.pyc
+
+# Env
+env/
+venv/
+.venv/
+.env
+
+# Temp
+temp/
+
+# Raw audio
+data/corpus/audio_raw/
+
+# Large TTS model
+*.pth
+checkpoint_*
+
+# Whisper model
+*.bin
+*.gguf
+
+# Whisper build
+app/whisper.cpp/build/
+app/whisper.cpp/models/
+
+# VSCode
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
